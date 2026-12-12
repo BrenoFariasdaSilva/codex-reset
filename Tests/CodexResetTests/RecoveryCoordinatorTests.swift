@@ -115,7 +115,7 @@ final class RecoveryCoordinatorTests: XCTestCase {
     func testConcurrentCallbacksAreSerialized() async {
         let recovery = coordinator()
         var sends = 0
-        func run() async {
+        @MainActor @Sendable func run() async {
             await recovery.reconcile(candidates: [candidate()], enabled: { true }, selected: { ["one"] }, command: { "Continue" }, eligible: { _ in true }, quota: { await Task.yield(); return true }, submit: { _, _, _ in
                 sends += 1
                 await Task.yield()
