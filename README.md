@@ -74,9 +74,11 @@ There is no documented atomic compare-and-start operation or idempotency key in 
 inspected protocol, so concurrent external activity cannot provide an exactly-once guarantee.
 
 Safe targeting requires account ownership (`creator_account_id` in state metadata and
-`workspaceRouting.chatgptAccountId` in `account/read`), the latest rollout turn, and the
+`workspaceRouting.chatgptAccountId` in `account/read`), signed-in user ownership
+(`creator_user_id` / `userId`), the latest rollout turn, and the
 protocol's `canAcceptDirectInput` capability. Missing metadata or incompatible schemas defer
-recovery rather than guessing. A private server may reject a thread owned by the desktop. Private turns that request
+recovery rather than guessing, including a user change within the same workspace. Existing
+interruption journal keys are retained so upgrading does not replay accepted work. A private server may reject a thread owned by the desktop. Private turns that request
 permission can remain pending; this app reports the request and never grants approval.
 Live approval routing back to the desktop has not been verified.
 GUI typing is disabled because the existing coordinate-based fallback cannot verify the

@@ -67,6 +67,11 @@ final class AutoContinueEngine {
         return id
     }
 
+    static func userId(from response: [String: Any]) -> String? {
+        guard let id = response["userId"] as? String, !id.isEmpty else { return nil }
+        return id
+    }
+
     static func quotaAllowsRecovery(_ response: [String: Any], now: Date = Date()) -> Bool {
         guard let data = try? JSONSerialization.data(withJSONObject: response),
               let snapshot = try? JSONDecoder().decode(AccountRateLimits.self, from: data) else { return false }
@@ -87,7 +92,7 @@ final class AutoContinueEngine {
         }
     }
 
-    func submit(client: AppServerRPC?, candidate: RecoveryCandidate, command: String, accountId: String,
+    func submit(client: AppServerRPC?, candidate: RecoveryCandidate, command: String, accountId: String, userId: String,
                 manual: Bool = false, allowed: @escaping () -> Bool) async -> RecoveryOutcome {
         guard let client else {
             log("协议连接不可用；GUI 目标无法验证", "Protocol unavailable; GUI targeting cannot be verified")
@@ -123,10 +128,10 @@ final class AutoContinueEngine {
                 return .notDelivered(retryable: false)
             }
             let account = try await client.call("account/read")
-            guard Self.accountId(from: account) == accountId else {
+            guard Self.accountId(from: account) == accountId, Self.userId(from: account) == userId else {
                 await release(client, id)
-                log("账户身份未确认", "Account identity is unverified")
-                return .notDelivered(retryable: false)
+                log("账户或用户身份已变化或未确认", "Account or user identity changed or is unverified; recovery deferred")
+                return .deferred
             }
             let quota = try await client.call("account/rateLimits/read")
             guard Self.quotaAllowsRecovery(quota), allowed() else {

@@ -55,14 +55,14 @@ final class SQLiteReader {
     }
 
     /// Missing ownership/schema information is not permission to resume.
-    func recoveryCandidate(threadId: String, accountId: String, context: String, manual: Bool = false) -> RecoveryCandidate? {
+    func recoveryCandidate(threadId: String, accountId: String, userId: String, context: String, manual: Bool = false) -> RecoveryCandidate? {
         guard let state = queryRow(path: stateDbPath, sql: """
-            SELECT cwd, archived, source, model_provider, creator_account_id, attached_thread_parent_id
+            SELECT cwd, archived, source, model_provider, creator_account_id, attached_thread_parent_id, creator_user_id
             FROM threads WHERE id = ?
             """, args: [threadId]),
               let cwd = state[0] as? String, !cwd.isEmpty, state[1] as? Int == 0,
               let source = state[2] as? String, !source.contains("subagent"),
-              state[3] as? String == "openai", state[4] as? String == accountId, state[5] == nil,
+              state[3] as? String == "openai", state[4] as? String == accountId, state[5] == nil, state[6] as? String == userId,
               let turn = queryRow(path: threadHistoryPath, sql: """
                 SELECT turn_id, status, error_json FROM thread_turns WHERE thread_id = ?
                 ORDER BY rollout_ordinal DESC LIMIT 1

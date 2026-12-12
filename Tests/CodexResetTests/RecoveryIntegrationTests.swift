@@ -16,6 +16,7 @@ final class MockRecoveryRPC: AppServerRPC {
     var latestStatus = "failed"
     var latestIds: [String: String] = [:]
     var account = "synthetic-account"
+    var user = "synthetic-user"
     var wrongThread = false
     var directInput = true
     var onCall: ((String) -> Void)?
@@ -30,7 +31,7 @@ final class MockRecoveryRPC: AppServerRPC {
         if let failure, failure.0 == method { throw failure.1 }
         let id = params["threadId"] as? String ?? "one"
         switch method {
-        case "account/read": return ["account": ["type": "chatgpt"], "workspaceRouting": ["chatgptAccountId": account]]
+        case "account/read": return ["userId": user, "account": ["type": "chatgpt"], "workspaceRouting": ["chatgptAccountId": account]]
         case "account/rateLimits/read":
             quotaReads += 1
             return ["rateLimits": ["planType": "plus", "secondary": ["usedPercent": quotaUsed, "windowDurationMins": 10080]]]
@@ -66,6 +67,34 @@ final class RecoveryIntegrationTests: XCTestCase {
     }
     private func model() -> AppModel {
         AppModel(codexHome: store.directory.path, preferences: preferences, recoveryJournalURL: store.directory.appendingPathComponent("recovery.json"))
+    }
+
+    func testSameWorkspaceRequiresVerifiedCreatorUser() async throws {
+        for mode in 0..<3 {
+            let id = "identity\(mode)"
+            try store.add(id)
+            let model = model()
+            model.selectedThreadIds = [id]
+            let rpc = MockRecoveryRPC()
+            if mode == 0 { rpc.user = "another-user" }
+            if mode == 1 { rpc.user = "" }
+            if mode == 2 { try store.execute("UPDATE threads SET creator_user_id=NULL WHERE id='\(id)'") }
+            await model.reconcileRecovery(using: rpc)
+            XCTAssertTrue(rpc.starts.isEmpty, "Unverified creator user mode \(mode)")
+        }
+    }
+
+    func testUserChangeDuringPreflightDefersUntilOwnerReturns() async {
+        let model = model()
+        model.selectedThreadIds = ["one"]
+        let rpc = MockRecoveryRPC()
+        rpc.onCall = { method in if method == "thread/resume" { rpc.user = "another-user" } }
+        await model.reconcileRecovery(using: rpc)
+        XCTAssertTrue(rpc.starts.isEmpty)
+        rpc.onCall = nil
+        rpc.user = "synthetic-user"
+        await model.reconcileRecovery(using: rpc)
+        XCTAssertEqual(rpc.starts.count, 1)
     }
 
     func testRealModelExhaustionRecoveryMissedResetRestartAndExactDispatch() async {
@@ -242,7 +271,7 @@ final class RecoveryIntegrationTests: XCTestCase {
         let engine = AutoContinueEngine(codexHome: store.directory.path)
         let rpc = MockRecoveryRPC()
         let candidate = RecoveryCandidate(episode: RecoveryEpisode(context: "synthetic", threadId: "one", failedTurnId: "failure-one"), cwd: "/tmp/project-one")
-        let outcome = await engine.submit(client: rpc, candidate: candidate, command: "Continue", accountId: "synthetic-account", allowed: { true })
+        let outcome = await engine.submit(client: rpc, candidate: candidate, command: "Continue", accountId: "synthetic-account", userId: "synthetic-user", allowed: { true })
         XCTAssertEqual(outcome, .accepted(turnId: "accepted-one"))
         await engine.observe(method: "turn/completed", params: ["threadId": "one", "turn": ["id": "unrelated"]], client: rpc)
         XCTAssertTrue(engine.hasOutstandingTurns)
@@ -255,7 +284,7 @@ final class RecoveryIntegrationTests: XCTestCase {
         let rpc = MockRecoveryRPC()
         rpc.failure = ("turn/start", AppServerRequestTimeout())
         let candidate = RecoveryCandidate(episode: RecoveryEpisode(context: "synthetic", threadId: "one", failedTurnId: "failure-one"), cwd: "/tmp/project-one")
-        let outcome = await engine.submit(client: rpc, candidate: candidate, command: "Continue", accountId: "synthetic-account", allowed: { true })
+        let outcome = await engine.submit(client: rpc, candidate: candidate, command: "Continue", accountId: "synthetic-account", userId: "synthetic-user", allowed: { true })
         XCTAssertEqual(outcome, .uncertain)
         await engine.observe(method: "turn/completed", params: ["threadId": "one", "turn": ["id": "old-unrelated"]], client: rpc)
         XCTAssertTrue(engine.hasOutstandingTurns)
@@ -265,7 +294,7 @@ final class RecoveryIntegrationTests: XCTestCase {
         let engine = AutoContinueEngine(codexHome: store.directory.path)
         let rpc = MockRecoveryRPC()
         let candidate = RecoveryCandidate(episode: RecoveryEpisode(context: "synthetic", threadId: "one", failedTurnId: "failure-one"), cwd: "/tmp/project-one")
-        _ = await engine.submit(client: rpc, candidate: candidate, command: "Continue", accountId: "synthetic-account", allowed: { true })
+        _ = await engine.submit(client: rpc, candidate: candidate, command: "Continue", accountId: "synthetic-account", userId: "synthetic-user", allowed: { true })
         rpc.latestIds["one"] = "accepted-one"
         rpc.latestStatus = "completed"
         await engine.reconcileOutstanding(client: rpc)
@@ -304,7 +333,7 @@ final class RecoveryIntegrationTests: XCTestCase {
         let engine = AutoContinueEngine(codexHome: store.directory.path)
         let rpc = MockRecoveryRPC()
         let old = RecoveryCandidate(episode: RecoveryEpisode(context: "synthetic", threadId: "one", failedTurnId: "failure-one"), cwd: "/tmp/project-one")
-        _ = await engine.submit(client: rpc, candidate: old, command: "Continue", accountId: "synthetic-account", allowed: { true })
+        _ = await engine.submit(client: rpc, candidate: old, command: "Continue", accountId: "synthetic-account", userId: "synthetic-user", allowed: { true })
         rpc.latestIds["one"] = "accepted-one"
         rpc.latestStatus = "completed"
         let started = expectation(description: "completion lookup is delayed")
@@ -317,14 +346,14 @@ final class RecoveryIntegrationTests: XCTestCase {
         let reconciliation = Task { await engine.reconcileOutstanding(client: rpc) }
         await fulfillment(of: [started], timeout: 1)
         let next = RecoveryCandidate(episode: RecoveryEpisode(context: "synthetic", threadId: "one", failedTurnId: "next-failure"), cwd: "/tmp/project-one")
-        let deferred = await engine.submit(client: rpc, candidate: next, command: "Continue", accountId: "synthetic-account", allowed: { true })
+        let deferred = await engine.submit(client: rpc, candidate: next, command: "Continue", accountId: "synthetic-account", userId: "synthetic-user", allowed: { true })
         XCTAssertEqual(deferred, .deferred)
         resume?.resume()
         await reconciliation.value
         rpc.onCallAsync = nil
         rpc.latestIds["one"] = "next-failure"
         rpc.latestStatus = "failed"
-        let accepted = await engine.submit(client: rpc, candidate: next, command: "Continue", accountId: "synthetic-account", allowed: { true })
+        let accepted = await engine.submit(client: rpc, candidate: next, command: "Continue", accountId: "synthetic-account", userId: "synthetic-user", allowed: { true })
         XCTAssertEqual(accepted, .accepted(turnId: "accepted-one-2"))
         XCTAssertTrue(engine.hasOutstandingTurns)
     }
