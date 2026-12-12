@@ -39,7 +39,8 @@ extension AppServerRPC {
 
 /// 基于 WebSocket 的 Codex app-server JSON-RPC 客户端。
 /// 消息为 JSON-RPC 2.0，但不带 "jsonrpc" 字段；先 initialize 再 initialized。
-final class AppServerClient: AppServerRPC {
+// Request state and notification access are locked; transport writes use sendQueue.
+final class AppServerClient: AppServerRPC, @unchecked Sendable {
     private let ws: RPCTextTransport
     private var nextId = 1
     private var generation = 0
@@ -63,7 +64,11 @@ final class AppServerClient: AppServerRPC {
     private var timeoutTasks: [Int: Task<Void, Never>] = [:]
 
     /// 收到的服务端通知回调 (method, params)
-    var onNotification: ((String, [String: Any]) -> Void)?
+    private var notificationHandler: ((String, [String: Any]) -> Void)?
+    var onNotification: ((String, [String: Any]) -> Void)? {
+        get { lock.withLock { notificationHandler } }
+        set { lock.withLock { notificationHandler = newValue } }
+    }
 
     init(ws: RPCTextTransport) {
         self.ws = ws
@@ -96,7 +101,7 @@ final class AppServerClient: AppServerRPC {
         try await performRequest(method, params: params, timeoutSeconds: timeoutSeconds, authorizationGeneration: nil)
     }
 
-    private final class RequestState {
+    private final class RequestState: @unchecked Sendable {
         // Accessed only while the client's lock is held.
         var cancelled = false
         var beganSending = false

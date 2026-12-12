@@ -74,7 +74,7 @@ final class RPCClientTests: XCTestCase {
         _ = try await first.value
         do { _ = try await second.value; XCTFail("Revoked request must not send") }
         catch { XCTAssertTrue(error is AppServerSubmissionCancelled) }
-        lock.lock(); let sent = methods; lock.unlock()
+        let sent = lock.withLock { methods }
         XCTAssertEqual(sent, ["synthetic/read"])
         client.close()
     }
@@ -102,7 +102,7 @@ final class RPCClientTests: XCTestCase {
         _ = try await first.value
         do { _ = try await second.value; XCTFail("Cancelled turn must not send") }
         catch { XCTAssertTrue(error is AppServerSubmissionCancelled) }
-        lock.lock(); let sent = methods; lock.unlock()
+        let sent = lock.withLock { methods }
         XCTAssertEqual(sent, ["synthetic/read"])
         client.close()
     }
