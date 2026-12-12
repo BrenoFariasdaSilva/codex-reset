@@ -14,7 +14,7 @@ final class SyntheticRecoveryStore {
             CREATE TABLE thread_items(thread_id TEXT, item_type TEXT, item_json TEXT, rollout_ordinal INTEGER);
             """, history: true)
         try execute("""
-            CREATE TABLE threads(id TEXT, title TEXT, cwd TEXT, updated_at INTEGER, updated_at_ms INTEGER, source TEXT, archived INTEGER, model_provider TEXT, creator_account_id TEXT, attached_thread_parent_id TEXT);
+            CREATE TABLE threads(id TEXT, title TEXT, cwd TEXT, updated_at INTEGER, updated_at_ms INTEGER, source TEXT, archived INTEGER, model_provider TEXT, creator_account_id TEXT, creator_user_id TEXT, attached_thread_parent_id TEXT);
             """)
     }
     func execute(_ sql: String, history: Bool = false) throws {
@@ -27,7 +27,7 @@ final class SyntheticRecoveryStore {
         }
     }
     func add(_ id: String = "one") throws {
-        try execute("INSERT INTO threads VALUES ('\(id)', 'Synthetic task', '/tmp/project-\(id)', 100, 100000, 'cli', 0, 'openai', 'synthetic-account', NULL)")
+        try execute("INSERT INTO threads VALUES ('\(id)', 'Synthetic task', '/tmp/project-\(id)', 100, 100000, 'cli', 0, 'openai', 'synthetic-account', 'synthetic-user', NULL)")
         try execute("INSERT INTO thread_turns VALUES ('\(id)', 'failure-\(id)', 1, 'failed', '{\"codexErrorInfo\":\"usageLimitExceeded\"}', 100)", history: true)
     }
     deinit { try? FileManager.default.removeItem(at: directory) }
