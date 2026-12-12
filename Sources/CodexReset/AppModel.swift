@@ -543,13 +543,14 @@ final class AppModel: ObservableObject {
         let epoch = quotaEpoch
         do {
             let identity = try await client.call("account/read")
-            guard let accountId = AutoContinueEngine.accountId(from: identity) else {
+            guard let accountId = AutoContinueEngine.accountId(from: identity),
+                  let userId = AutoContinueEngine.userId(from: identity) else {
                 appendLog("账户或协议版本无法验证；自动继续已推迟", "Account ownership or protocol version cannot be verified; continuation deferred")
                 return
             }
             let context = Self.contextHash(codexHome + "\n" + accountId)
             let candidates = targets.sorted().compactMap {
-                reader.recoveryCandidate(threadId: $0, accountId: accountId, context: context, manual: manual)
+                reader.recoveryCandidate(threadId: $0, accountId: accountId, userId: userId, context: context, manual: manual)
             }
             guard !candidates.isEmpty else {
                 appendLog("没有可验证的待恢复中断", "No verified eligible interruption; check selection and thread ownership")
@@ -562,17 +563,19 @@ final class AppModel: ObservableObject {
                 }, selected: { [weak self] in explicitThreadId.map { Set([$0]) } ?? self?.selectedThreadIds ?? [] },
                 command: { [weak self] in self?.continueCommand ?? "" },
                 eligible: { [weak self] candidate in
-                    self?.reader.recoveryCandidate(threadId: candidate.episode.threadId, accountId: accountId, context: context, manual: manual) == candidate
+                    self?.reader.recoveryCandidate(threadId: candidate.episode.threadId, accountId: accountId, userId: userId, context: context, manual: manual) == candidate
                 }, quota: { [weak self] in
                     guard let self, sourceIsCurrent(), self.quotaEpoch == epoch else { return false }
                     do {
-                        guard AutoContinueEngine.accountId(from: try await client.call("account/read")) == accountId else { return false }
+                        let currentIdentity = try await client.call("account/read")
+                        guard AutoContinueEngine.accountId(from: currentIdentity) == accountId,
+                              AutoContinueEngine.userId(from: currentIdentity) == userId else { return false }
                         let response = try await client.call("account/rateLimits/read")
                         return sourceIsCurrent() && self.quotaEpoch == epoch && AutoContinueEngine.quotaAllowsRecovery(response)
                     } catch { return false }
                 }, submit: { [weak self] candidate, command, allowed in
                     guard let self else { return .deferred }
-                    return await self.engine.submit(client: client, candidate: candidate, command: command, accountId: accountId, manual: manual, allowed: allowed)
+                    return await self.engine.submit(client: client, candidate: candidate, command: command, accountId: accountId, userId: userId, manual: manual, allowed: allowed)
                 })
         } catch {
             appendLog("协议检查失败，未发送指令", "Protocol check failed; no command submitted")
