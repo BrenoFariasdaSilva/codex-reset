@@ -121,10 +121,8 @@ swift build -c release
 
 Then click the menu-bar icon to open the panel. Optionally:
 
-- Give **CodexReset** Accessibility permission (System Settings →
-  Privacy & Security → Accessibility) so the GUI fallback channel can type into
-  Codex. The panel shows a live "Accessibility" status so you know when it's
-  granted.
+- The panel retains the existing Accessibility status and settings shortcut.
+  Permission alone does not enable GUI submission; exact targeting must also be verified.
 - The legacy **remote_control** setting applies only to compatible older desktop versions.
   Current CLIs may mark that feature removed; see compatibility notes above.
   Recovery never enables desktop control or restarts Codex automatically.
