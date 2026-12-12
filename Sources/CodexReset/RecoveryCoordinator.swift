@@ -140,7 +140,8 @@ final class RecoveryCoordinator {
                     record.phase = .uncertain
                     try journal.set(record, for: episode)
                 }
-                if [.confirmed, .uncertain, .terminal].contains(record.phase) {
+                if record.phase == .confirmed { continue }
+                if [.uncertain, .terminal].contains(record.phase) {
                     onStatus?(record.phase)
                     continue
                 }

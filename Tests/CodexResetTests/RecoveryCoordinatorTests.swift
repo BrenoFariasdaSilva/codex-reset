@@ -173,4 +173,17 @@ final class RecoveryCoordinatorTests: XCTestCase {
         XCTAssertEqual(sends, 0)
     }
 
+
+    func testConfirmedHistoryDoesNotReportANewAcceptance() async {
+        let first = coordinator()
+        await first.reconcile(candidates: [candidate()], enabled: { true }, selected: { ["one"] }, command: { "Continue" }, eligible: { _ in true }, quota: { true }, submit: { _, _, _ in .accepted(turnId: "accepted") })
+        let restarted = coordinator()
+        var phases: [RecoveryPhase] = []
+        restarted.onStatus = { phases.append($0) }
+        await restarted.reconcile(candidates: [candidate()], enabled: { true }, selected: { ["one"] }, command: { "Continue" }, eligible: { _ in true }, quota: { true }, submit: { _, _, _ in XCTFail("Confirmed episode must not send"); return .uncertain })
+        XCTAssertTrue(phases.isEmpty, "Historical confirmation is not a new acceptance event")
+        await restarted.reconcile(candidates: [candidate(turn: "later-failure")], enabled: { true }, selected: { ["one"] }, command: { "Continue" }, eligible: { _ in true }, quota: { true }, submit: { _, _, _ in .accepted(turnId: "new-accepted") })
+        XCTAssertEqual(phases.filter { $0 == .confirmed }.count, 1)
+    }
+
 }
