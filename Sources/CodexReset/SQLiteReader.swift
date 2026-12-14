@@ -28,7 +28,7 @@ final class SQLiteReader {
 
     /// Only the latest rollout turn may establish an unresolved interruption.
     /// Turn identifiers are opaque; rollout order, not lexical UUID order, is authoritative.
-    func usageLimitedThreads(limit: Int = 1000) -> [PausedThread] {
+    func usageLimitedThreads(limit: Int = 1000, command: String = "") -> [PausedThread] {
         guard let rows = queryRows(path: threadHistoryPath, sql: """
             SELECT t.thread_id, t.turn_id, t.error_json, t.started_at
             FROM thread_turns t
@@ -37,21 +37,21 @@ final class SQLiteReader {
             ) AND t.status = 'failed'
             ORDER BY t.started_at DESC LIMIT ?
             """, args: [limit]) else { return [] }
-        return rows.compactMap { pausedThread(from: $0) }
-    }
-
-    private func pausedThread(from row: [Any?]) -> PausedThread? {
-        guard let id = row[0] as? String, let turn = row[1] as? String,
-              let error = row[2] as? String,
-              let data = error.data(using: .utf8),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              json["codexErrorInfo"] as? String == "usageLimitExceeded",
-              let state = queryRow(path: stateDbPath, sql: "SELECT title, cwd, source, archived FROM threads WHERE id = ?", args: [id]),
-              state[3] as? Int == 0, let source = state[2] as? String,
-              !source.contains("subagent") else { return nil }
-        return PausedThread(threadId: id, title: displayTitle(threadId: id, stateTitle: state[0] as? String),
-                            cwd: state[1] as? String ?? "", recoveryHint: Self.extractRecoveryHint(from: error),
-                            failedAt: row[3] as? Int ?? 0, failedTurnId: turn)
+        let failures = rows.compactMap { row -> (id: String, turn: String, error: String, time: Int)? in
+            guard let id = row[0] as? String, let turn = row[1] as? String,
+                  let error = row[2] as? String,
+                  let json = try? JSONSerialization.jsonObject(with: Data(error.utf8)) as? [String: Any],
+                  json["codexErrorInfo"] as? String == "usageLimitExceeded" else { return nil }
+            return (id, turn, error, row[3] as? Int ?? 0)
+        }
+        let metadata = threadMetadata(ids: failures.map { $0.id }, limit: limit, command: command)
+        let byID = Dictionary(metadata.map { ($0.threadId, $0) }, uniquingKeysWith: { first, _ in first })
+        return failures.compactMap { failure in
+            guard let state = byID[failure.id] else { return nil }
+            return PausedThread(threadId: failure.id, title: state.title, cwd: state.cwd,
+                                recoveryHint: Self.extractRecoveryHint(from: failure.error),
+                                failedAt: failure.time, failedTurnId: failure.turn)
+        }
     }
 
     /// Missing ownership/schema information is not permission to resume.
@@ -75,88 +75,81 @@ final class SQLiteReader {
         return RecoveryCandidate(episode: RecoveryEpisode(context: context, threadId: threadId, failedTurnId: turnId), cwd: cwd)
     }
 
-    /// 列出所有对话（含未暂停的），按项目分组用；过滤归档与子代理线程，最新在前
-    func allThreads(limit: Int = 1000) -> [PausedThread] {
+    /// Resolve both lists from a fresh snapshot per refresh. Never cache by thread
+    /// timestamp: a rename need not change the last conversation activity.
+    private func threadMetadata(ids: [String]? = nil, limit: Int, command: String) -> [PausedThread] {
+        if ids?.isEmpty == true { return [] }
+        guard let schema = queryRows(path: stateDbPath, sql: "PRAGMA table_info(threads)") else { return [] }
+        let columns = Set(schema.compactMap { $0[1] as? String })
+        guard columns.isSuperset(of: ["id", "cwd", "source", "archived"]) else { return [] }
+        let name = columns.contains("name") ? "name" : "NULL"
+        let title = columns.contains("title") ? "title" : "NULL"
+        let updated = columns.contains("updated_at") ? "updated_at" : "NULL"
+        let order = columns.contains("updated_at_ms") ? "updated_at_ms" : updated
+        let filter = ids.map { "AND id IN (\(placeholders($0)))" } ?? ""
         guard let rows = queryRows(path: stateDbPath, sql: """
-            SELECT id, title, cwd, updated_at
-            FROM threads
-            WHERE archived = 0 AND source NOT LIKE '{"subagent"%'
-            ORDER BY updated_at_ms DESC
-            LIMIT ?
-        """, args: [limit]) else { return [] }
+            SELECT id, \(name), \(title), cwd, \(updated), source FROM threads
+            WHERE archived = 0 AND source NOT LIKE '{"subagent"%' \(filter)
+            ORDER BY \(order) DESC LIMIT ?
+            """, args: (ids ?? []).map { $0 as Any } + [limit]) else { return [] }
 
-        var result: [PausedThread] = []
+        let resolver = ConversationTitle(command: command)
+        let legacy = columns.contains("name") ? [:] : legacyNames()
+        var titles: [String: String] = [:]
+        var missing: [String] = []
         for row in rows {
-            let threadId = row[0] as? String ?? ""
-            let rawTitle = row[1] as? String
-            let cwd = row[2] as? String ?? ""
-            let updatedAt = row[3] as? Int ?? 0
-            guard !threadId.isEmpty else { continue }
-            let title = displayTitle(threadId: threadId, stateTitle: rawTitle)
-            result.append(PausedThread(threadId: threadId, title: title, cwd: cwd,
-                                       recoveryHint: nil, failedAt: updatedAt))
+            guard let id = row[0] as? String, !id.isEmpty else { continue }
+            titles[id] = resolver.name(row[1] as? String ?? legacy[id]) ?? resolver.preview(row[2] as? String)
+            if titles[id] == nil { missing.append(id) }
         }
-        return result
-    }
-
-    /// 判断是否为子代理线程（state 库 source 以 {"subagent" 开头）
-    private func isSubagentThread(threadId: String) -> Bool {
-        guard let source = threadSource(threadId: threadId) else { return false }
-        return source.trimmingCharacters(in: .whitespaces).hasPrefix(#"{"subagent""#)
-    }
-
-    private func threadSource(threadId: String) -> String? {
-        queryRow(path: stateDbPath,
-                 sql: "SELECT source FROM threads WHERE id = ?",
-                 args: [threadId])?[0] as? String
-    }
-
-    /// 标题回退：state 库无记录时，从该线程最早一条 userMessage 提取前 40 字作为标题
-    private func fallbackTitle(threadId: String) -> String? {
-        guard let row = queryRow(path: threadHistoryPath, sql: """
-            SELECT item_json
-            FROM thread_items
-            WHERE thread_id = ? AND item_type = 'userMessage'
-            ORDER BY rollout_ordinal ASC
-            LIMIT 1
-        """, args: [threadId]),
-        let json = row[0] as? String,
-        let data = json.data(using: .utf8),
-        let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-        let content = obj["content"] as? [[String: Any]],
-        let first = content.first,
-        let text = first["text"] as? String else { return nil }
-
-        let cleaned = text
-            .replacingOccurrences(of: "\n", with: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleaned.isEmpty else { return nil }
-        return String(cleaned.prefix(40))
-    }
-
-    /// 显示用标题：Codex 会把对话标题自动更新为最新一条 userMessage（如自动发送的「继续」），
-    /// 导致列表标题变成「继续」等无意义短标题。这里做智能回退：
-    /// 优先用 state 标题；若它是无意义的短标题（<=2 字，如「继续」），回退到最早 userMessage（原始任务）。
-    private func displayTitle(threadId: String, stateTitle: String?) -> String {
-        if let stateTitle, !stateTitle.isEmpty, stateTitle.count >= 3 {
-            return stateTitle
+        fillFromHistory(&titles, missing: missing, resolver: resolver)
+        return rows.compactMap { row in
+            guard let id = row[0] as? String, !id.isEmpty,
+                  let source = row[5] as? String, ids == nil || !source.contains("subagent") else { return nil }
+            let title = titles[id] ?? (L("未命名对话", "Untitled chat") + " · " + id.suffix(8))
+            return PausedThread(threadId: id, title: title, cwd: row[3] as? String ?? "",
+                                recoveryHint: nil, failedAt: row[4] as? Int ?? 0)
         }
-        if let fb = fallbackTitle(threadId: threadId), !fb.isEmpty {
-            return fb
+    }
+
+    private func fillFromHistory(_ titles: inout [String: String], missing: [String], resolver: ConversationTitle) {
+        // Limit history reads even for long conversations with no usable preview.
+        if !missing.isEmpty, let messages = queryRows(path: threadHistoryPath, sql: """
+            WITH wanted(id) AS (VALUES \(missing.map { _ in "(?)" }.joined(separator: ",")))
+            SELECT wanted.id, item_json FROM wanted JOIN thread_items ON thread_items.rowid IN (
+                SELECT rowid FROM thread_items WHERE thread_id = wanted.id AND item_type = 'userMessage'
+                ORDER BY rollout_ordinal LIMIT 4
+            ) WHERE length(CAST(item_json AS BLOB)) <= 16384 ORDER BY rollout_ordinal
+            """, args: missing) {
+            for message in messages {
+                if let id = message[0] as? String, titles[id] == nil, let json = message[1] as? String {
+                    titles[id] = resolver.message(json)
+                }
+            }
         }
-        return stateTitle ?? "未命名对话"
     }
 
-    private func threadTitle(threadId: String) -> String? {
-        queryRow(path: stateDbPath,
-                 sql: "SELECT title FROM threads WHERE id = ?",
-                 args: [threadId])?[0] as? String
+    private func placeholders(_ ids: [String]) -> String {
+        Array(repeating: "?", count: ids.count).joined(separator: ",")
     }
 
-    private func threadCwd(threadId: String) -> String? {
-        queryRow(path: stateDbPath,
-                 sql: "SELECT cwd FROM threads WHERE id = ?",
-                 args: [threadId])?[0] as? String
+    // The append-only index can outlive a cleared name. Only consult it on
+    // schemas without a name column, keeping the last complete entry per ID.
+    private func legacyNames() -> [String: String] {
+        let url = URL(fileURLWithPath: codexHome).appendingPathComponent("session_index.jsonl")
+        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return [:] }
+        var names: [String: String] = [:]
+        for line in data.split(separator: 10) {
+            if let entry = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+               let id = entry["id"] as? String, let name = entry["thread_name"] as? String {
+                names[id] = name
+            }
+        }
+        return names
+    }
+
+    func allThreads(limit: Int = 1000, command: String = "") -> [PausedThread] {
+        threadMetadata(limit: limit, command: command)
     }
 
     /// 从错误 JSON 中提取 "try again at ..." 恢复提示
@@ -175,11 +168,11 @@ final class SQLiteReader {
     // MARK: - 通用查询
 
     private func queryRow(path: String, sql: String, args: [Any] = []) -> [Any?]? {
-        queryRows(path: path, sql: sql, args: args)?.first
+        queryRows(path: path, sql: sql, args: args, timeout: 5000)?.first
     }
 
     /// 多行查询
-    private func queryRows(path: String, sql: String, args: [Any] = []) -> [[Any?]]? {
+    private func queryRows(path: String, sql: String, args: [Any] = [], timeout: Int32 = 50) -> [[Any?]]? {
         guard let db = open(path) else {
             #if DEBUG
             FileHandle.standardError.write("[SQLITE-OPEN-FAIL] \(path)\n".data(using: .utf8)!)
@@ -187,6 +180,7 @@ final class SQLiteReader {
             return nil
         }
         defer { sqlite3_close(db) }
+        sqlite3_busy_timeout(db, timeout)
 
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
@@ -261,7 +255,6 @@ final class SQLiteReader {
             if let db { sqlite3_close(db) }
             return nil
         }
-        sqlite3_busy_timeout(db, 5000)
         return db
     }
 }
