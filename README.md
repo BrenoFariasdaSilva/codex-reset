@@ -40,9 +40,10 @@ several agents/projects at once, that's a lot of babysitting.
 - **Menu-bar status** — live usage bars for windows reported by Codex, a reset countdown when known, plan
   type and credit balance at a glance.
 - **Auto-resume** — after current quota availability and interruption eligibility are confirmed, CodexReset sends
-  "继续" to the conversations you've checked. Nothing is pre-selected: tick the
-  paused conversations you care about (or hit "select all"), or add any other
-  conversation from the full list.
+  your command to selected conversations.
+- **Usage-limited chats** — Overview puts unresolved interruptions first, including
+  ones that happened before launch. Other paused chats lack the metadata needed
+  for automatic selection. The hint shown at failure may already have passed.
 - **Browse all conversations** — every project and its conversations are listed
   (grouped by project, archived and sub-agent threads filtered out). Check any
   conversation, even one that isn't paused yet, to include future usage-limit interruptions. Completed and active conversations are never automatically continued.
@@ -53,6 +54,20 @@ several agents/projects at once, that's a lot of babysitting.
   `usageLimitExceeded` are found automatically, with their recovery time shown.
 - **CLI mode** — `--query` prints usage, `--continue <thread_id>` resumes one
   thread from the terminal.
+
+### Which chats are selected?
+
+**Automatically select usage-limited chats** defaults to on in Settings, including
+after an upgrade. Existing checks remain manual. Deselecting a chat, individually
+or with Deselect all, opts out for that failed turn across refreshes and restarts.
+A new interruption can be selected again. Manually checking a chat keeps it
+selected for future interruptions, even with automatic selection off.
+
+Disabling the preference removes only automatic checks. If a read fails, the last
+list stays visible and automatic checks pause until the next successful refresh.
+The separate **Auto-continue after usage resets** switch controls automatic sends.
+If both switches are on, a newly discovered interruption can resume as soon as
+available quota and eligibility are verified, including on launch.
 
 ### How auto-resume works
 
