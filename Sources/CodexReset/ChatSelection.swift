@@ -7,6 +7,7 @@ struct ChatSelection {
     var manual: Set<String> = []
     var dismissed: [String: String] = [:]
     var enabled = true
+    private var observed: [String: String] = [:]
     private(set) var turns: [String: String] = [:]
     private(set) var current = false
 
@@ -18,9 +19,11 @@ struct ChatSelection {
     mutating func observe(_ snapshot: [PausedThread]?) {
         current = snapshot != nil
         guard let snapshot else { return }
+        observed.removeAll(keepingCapacity: true)
         turns.removeAll(keepingCapacity: true)
-        for chat in snapshot where chat.hasRecoveryMetadata {
-            turns[chat.threadId] = chat.failedTurnId
+        for chat in snapshot {
+            observed[chat.threadId] = chat.failedTurnId
+            if chat.hasRecoveryMetadata { turns[chat.threadId] = chat.failedTurnId }
         }
     }
 
@@ -31,9 +34,13 @@ struct ChatSelection {
                 dismissed[id] = nil
             } else {
                 manual.remove(id)
-                if let turn = turns[id] { dismissed[id] = turn }
+                if let turn = observed[id] { dismissed[id] = turn }
             }
         }
+    }
+
+    func isSelected(_ id: String) -> Bool {
+        manual.contains(id) || (enabled && current && turns[id] != nil && dismissed[id] != turns[id])
     }
 
     func permits(_ id: String, turn: String) -> Bool {

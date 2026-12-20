@@ -50,7 +50,7 @@ final class SQLiteReader {
                   json["codexErrorInfo"] as? String == "usageLimitExceeded" else { return nil }
             return (id, turn, error, time)
         }
-        guard let metadata = threadMetadata(ids: failures.map { $0.id }, limit: failures.count, command: command) else { return nil }
+        guard let metadata = threadMetadata(ids: failures.map { $0.id }, limit: -1, command: command) else { return nil }
         let byID = Dictionary(grouping: metadata, by: \.threadId)
         return failures.compactMap { failure in
             guard let matches = byID[failure.id], matches.count == 1, let state = matches.first else { return nil }

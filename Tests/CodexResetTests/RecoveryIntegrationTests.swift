@@ -446,3 +446,32 @@ extension RecoveryIntegrationTests {
         XCTAssertTrue(rpc.starts.isEmpty)
     }
 }
+
+extension RecoveryIntegrationTests {
+    func testDismissalWhileOwnershipIsMissingAppliesWhenMetadataReturns() throws {
+        let app = model()
+        app.setSelected(["one"], true)
+        try store.execute("UPDATE threads SET creator_user_id=NULL WHERE id='one'")
+        app.refreshPausedThreads()
+        XCTAssertEqual(app.otherPausedThreads.map(\.threadId), ["one"])
+        app.setSelected(["one"], false)
+        try store.execute("UPDATE threads SET creator_user_id='synthetic-user'")
+        let next = model()
+        next.refreshPausedThreads()
+        XCTAssertEqual(next.usageLimitedThreads.count, 2)
+        XCTAssertEqual(next.selectedThreadIds, ["two"])
+    }
+}
+
+extension RecoveryIntegrationTests {
+    func testContinueNowDoesNotTreatDerivedChecksAsManualPicks() async throws {
+        let app = model()
+        app.setSelected(["two"], true)
+        app.refreshPausedThreads()
+        try store.execute("UPDATE thread_turns SET status='completed'", history: true)
+        let rpc = MockRecoveryRPC()
+        rpc.latestStatus = "completed"
+        await app.reconcileRecovery(using: rpc, manual: true)
+        XCTAssertEqual(rpc.starts.compactMap { $0["threadId"] as? String }, ["two"])
+    }
+}

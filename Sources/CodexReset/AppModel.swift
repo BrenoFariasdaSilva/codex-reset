@@ -46,6 +46,10 @@ final class AppModel: ObservableObject {
         }
     }
 
+    func isSelected(_ id: String) -> Bool {
+        selection.isSelected(id)
+    }
+
     var selectedThreadIds: Set<String> {
         get { selection.selected }
         set {
@@ -622,8 +626,11 @@ final class AppModel: ObservableObject {
                 return
             }
             let context = Self.contextHash(codexHome + "\n" + accountId)
+            // Continue Now may target idle manual picks. A derived check is valid
+            // only for its unresolved interruption, even during an explicit batch.
+            let manualIDs = manual ? (explicitThreadId.map { Set([$0]) } ?? selection.manual) : []
             let candidates = targets.sorted().compactMap {
-                reader.recoveryCandidate(threadId: $0, accountId: accountId, userId: userId, context: context, manual: manual)
+                reader.recoveryCandidate(threadId: $0, accountId: accountId, userId: userId, context: context, manual: manualIDs.contains($0))
             }
             guard !candidates.isEmpty else {
                 appendLog("没有可验证的待恢复中断", "No verified eligible interruption; check selection and thread ownership")
@@ -638,7 +645,7 @@ final class AppModel: ObservableObject {
                 eligible: { [weak self] candidate in
                     let episode = candidate.episode
                     guard let self, explicitThreadId != nil || self.selection.permits(episode.threadId, turn: episode.failedTurnId) else { return false }
-                    return self.reader.recoveryCandidate(threadId: episode.threadId, accountId: accountId, userId: userId, context: context, manual: manual) == candidate
+                    return self.reader.recoveryCandidate(threadId: episode.threadId, accountId: accountId, userId: userId, context: context, manual: manualIDs.contains(episode.threadId)) == candidate
                 }, quota: { [weak self] in
                     guard let self, sourceIsCurrent(), self.quotaEpoch == epoch else { return false }
                     do {
@@ -650,7 +657,7 @@ final class AppModel: ObservableObject {
                     } catch { return false }
                 }, submit: { [weak self] candidate, command, allowed in
                     guard let self else { return .deferred }
-                    return await self.engine.submit(client: client, candidate: candidate, command: command, accountId: accountId, userId: userId, manual: manual, allowed: allowed)
+                    return await self.engine.submit(client: client, candidate: candidate, command: command, accountId: accountId, userId: userId, manual: manualIDs.contains(candidate.episode.threadId), allowed: allowed)
                 })
         } catch {
             appendLog("协议检查失败，未发送指令", "Protocol check failed; no command submitted")
