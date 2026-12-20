@@ -82,7 +82,7 @@ final class ConversationTitleTests: XCTestCase {
         XCTAssertTrue(reader.allThreads().isEmpty)
         try execute("CREATE TABLE threads(id, name)")
         XCTAssertTrue(reader.allThreads().isEmpty)
-        XCTAssertTrue(reader.usageLimitedThreads().isEmpty)
+        XCTAssertNil(reader.interruptionSnapshot())
     }
 
     func testLockedDatabaseRecoversOnNextRefresh() throws {

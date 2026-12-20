@@ -38,12 +38,35 @@ final class SQLitePauseRegressionTests: XCTestCase {
         let store = try SyntheticRecoveryStore()
         try store.add()
         try store.execute("INSERT INTO thread_turns VALUES ('one','a-newer-opaque-id',2,'completed',NULL,200)", history: true)
-        XCTAssertTrue(SQLiteReader(codexHome: store.directory.path).usageLimitedThreads().isEmpty)
+        XCTAssertTrue(SQLiteReader(codexHome: store.directory.path).interruptionSnapshot()?.isEmpty == true)
     }
     func testArchivedLatestFailureMustNotBePaused() throws {
         let store = try SyntheticRecoveryStore()
         try store.add()
         try store.execute("UPDATE threads SET archived=1")
-        XCTAssertTrue(SQLiteReader(codexHome: store.directory.path).usageLimitedThreads().isEmpty)
+        XCTAssertTrue(SQLiteReader(codexHome: store.directory.path).interruptionSnapshot()?.isEmpty == true)
+    }
+}
+
+extension SQLitePauseRegressionTests {
+    func testOnlyLatestUnambiguousInteractiveFailuresQualify() throws {
+        let store = try SyntheticRecoveryStore()
+        for id in ["one", "two", "child", "agent", "other", "unknown", "malformed", "tie", "running", "cancelled"] {
+            try store.add(id)
+        }
+        try store.execute("""
+            UPDATE threads SET source='{"subagent":{}}' WHERE id='agent';
+            UPDATE threads SET attached_thread_parent_id='one' WHERE id='child';
+            UPDATE threads SET creator_user_id=NULL WHERE id='unknown';
+            """)
+        try store.execute("""
+            UPDATE thread_turns SET error_json='{"message":"usageLimitExceeded"}' WHERE thread_id='other';
+            UPDATE thread_turns SET error_json='{' WHERE thread_id='malformed';
+            INSERT INTO thread_turns VALUES ('tie','other',1,'completed',NULL,200),
+                ('running','new',2,'inProgress',NULL,200), ('cancelled','new',2,'interrupted',NULL,200);
+            """, history: true)
+        let rows = try XCTUnwrap(SQLiteReader(codexHome: store.directory.path).interruptionSnapshot())
+        XCTAssertEqual(Set(rows.filter(\.hasRecoveryMetadata).map(\.threadId)), ["one", "two"])
+        XCTAssertEqual(Set(rows.map(\.threadId)), ["one", "two", "child", "unknown"])
     }
 }

@@ -555,7 +555,7 @@ final class AppModel: ObservableObject {
 
     /// 刷新暂停对话列表（不自动勾选；勾选完全由用户控制）
     func refreshPausedThreads() {
-        pausedThreads = reader.usageLimitedThreads(command: continueCommand)
+        if let snapshot = reader.interruptionSnapshot(command: continueCommand) { pausedThreads = snapshot }
     }
 
     /// 刷新「全部对话」列表（面板每次打开时调用）

@@ -14,6 +14,7 @@ struct PausedThread {
     /// 该失败轮次时间（Unix 秒）
     let failedAt: Int
     var failedTurnId: String? = nil
+    var hasRecoveryMetadata = false
 }
 
 final class SQLiteReader {
@@ -28,29 +29,35 @@ final class SQLiteReader {
 
     /// Only the latest rollout turn may establish an unresolved interruption.
     /// Turn identifiers are opaque; rollout order, not lexical UUID order, is authoritative.
-    func usageLimitedThreads(limit: Int = 1000, command: String = "") -> [PausedThread] {
+    func interruptionSnapshot(command: String = "") -> [PausedThread]? {
         guard let rows = queryRows(path: threadHistoryPath, sql: """
             SELECT t.thread_id, t.turn_id, t.error_json, t.started_at
             FROM thread_turns t
-            WHERE t.rollout_ordinal = (
-                SELECT MAX(latest.rollout_ordinal) FROM thread_turns latest WHERE latest.thread_id = t.thread_id
-            ) AND t.status = 'failed'
-            ORDER BY t.started_at DESC LIMIT ?
-            """, args: [limit]) else { return [] }
+            WHERE t.status = 'failed' AND typeof(t.rollout_ordinal) = 'integer'
+              AND t.rollout_ordinal >= 0 AND NOT EXISTS (
+                SELECT 1 FROM thread_turns newer WHERE newer.thread_id = t.thread_id
+                AND newer.rowid != t.rowid
+                AND (typeof(newer.rollout_ordinal) != 'integer' OR newer.rollout_ordinal >= t.rollout_ordinal)
+              )
+            ORDER BY t.started_at DESC
+            """) else { return nil }
         let failures = rows.compactMap { row -> (id: String, turn: String, error: String, time: Int)? in
-            guard let id = row[0] as? String, let turn = row[1] as? String,
+            guard let id = row[0] as? String, !id.isEmpty,
+                  let turn = row[1] as? String, !turn.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  let time = row[3] as? Int, time > 0,
                   let error = row[2] as? String,
                   let json = try? JSONSerialization.jsonObject(with: Data(error.utf8)) as? [String: Any],
                   json["codexErrorInfo"] as? String == "usageLimitExceeded" else { return nil }
-            return (id, turn, error, row[3] as? Int ?? 0)
+            return (id, turn, error, time)
         }
-        let metadata = threadMetadata(ids: failures.map { $0.id }, limit: limit, command: command)
-        let byID = Dictionary(metadata.map { ($0.threadId, $0) }, uniquingKeysWith: { first, _ in first })
+        guard let metadata = threadMetadata(ids: failures.map { $0.id }, limit: failures.count, command: command) else { return nil }
+        let byID = Dictionary(grouping: metadata, by: \.threadId)
         return failures.compactMap { failure in
-            guard let state = byID[failure.id] else { return nil }
+            guard let matches = byID[failure.id], matches.count == 1, let state = matches.first else { return nil }
             return PausedThread(threadId: failure.id, title: state.title, cwd: state.cwd,
                                 recoveryHint: Self.extractRecoveryHint(from: failure.error),
-                                failedAt: failure.time, failedTurnId: failure.turn)
+                                failedAt: failure.time, failedTurnId: failure.turn,
+                                hasRecoveryMetadata: state.hasRecoveryMetadata)
         }
     }
 
@@ -77,21 +84,27 @@ final class SQLiteReader {
 
     /// Resolve both lists from a fresh snapshot per refresh. Never cache by thread
     /// timestamp: a rename need not change the last conversation activity.
-    private func threadMetadata(ids: [String]? = nil, limit: Int, command: String) -> [PausedThread] {
+    private func threadMetadata(ids: [String]? = nil, limit: Int, command: String) -> [PausedThread]? {
         if ids?.isEmpty == true { return [] }
-        guard let schema = queryRows(path: stateDbPath, sql: "PRAGMA table_info(threads)") else { return [] }
+        guard let schema = queryRows(path: stateDbPath, sql: "PRAGMA table_info(threads)") else { return nil }
         let columns = Set(schema.compactMap { $0[1] as? String })
-        guard columns.isSuperset(of: ["id", "cwd", "source", "archived"]) else { return [] }
+        guard columns.isSuperset(of: ["id", "cwd", "source", "archived"]) else { return nil }
         let name = columns.contains("name") ? "name" : "NULL"
         let title = columns.contains("title") ? "title" : "NULL"
         let updated = columns.contains("updated_at") ? "updated_at" : "NULL"
         let order = columns.contains("updated_at_ms") ? "updated_at_ms" : updated
         let filter = ids.map { "AND id IN (\(placeholders($0)))" } ?? ""
+        let ownership = ["model_provider", "creator_account_id", "creator_user_id", "attached_thread_parent_id"]
+        let recovery = columns.isSuperset(of: ownership) ? """
+            model_provider = 'openai' AND length(trim(creator_account_id)) > 0
+            AND length(trim(creator_user_id)) > 0 AND attached_thread_parent_id IS NULL
+            AND source IN ('cli', 'vscode', '{"custom":"atlas"}', '{"custom":"chatgpt"}')
+            """ : "0"
         guard let rows = queryRows(path: stateDbPath, sql: """
-            SELECT id, \(name), \(title), cwd, \(updated), source FROM threads
+            SELECT id, \(name), \(title), cwd, \(updated), source, \(recovery) FROM threads
             WHERE archived = 0 AND source NOT LIKE '{"subagent"%' \(filter)
             ORDER BY \(order) DESC LIMIT ?
-            """, args: (ids ?? []).map { $0 as Any } + [limit]) else { return [] }
+            """, args: (ids ?? []).map { $0 as Any } + [limit]) else { return nil }
 
         let resolver = ConversationTitle(command: command)
         let legacy = columns.contains("name") ? [:] : legacyNames()
@@ -105,10 +118,12 @@ final class SQLiteReader {
         fillFromHistory(&titles, missing: missing, resolver: resolver)
         return rows.compactMap { row in
             guard let id = row[0] as? String, !id.isEmpty,
-                  let source = row[5] as? String, ids == nil || !source.contains("subagent") else { return nil }
+                  let source = row[5] as? String, ids == nil || !source.lowercased().contains("subagent") else { return nil }
             let title = titles[id] ?? (L("未命名对话", "Untitled chat") + " · " + id.suffix(8))
-            return PausedThread(threadId: id, title: title, cwd: row[3] as? String ?? "",
-                                recoveryHint: nil, failedAt: row[4] as? Int ?? 0)
+            let cwd = row[3] as? String ?? ""
+            return PausedThread(threadId: id, title: title, cwd: cwd,
+                                recoveryHint: nil, failedAt: row[4] as? Int ?? 0,
+                                hasRecoveryMetadata: row[6] as? Int == 1 && !cwd.isEmpty)
         }
     }
 
@@ -149,7 +164,7 @@ final class SQLiteReader {
     }
 
     func allThreads(limit: Int = 1000, command: String = "") -> [PausedThread] {
-        threadMetadata(limit: limit, command: command)
+        threadMetadata(limit: limit, command: command) ?? []
     }
 
     /// 从错误 JSON 中提取 "try again at ..." 恢复提示
