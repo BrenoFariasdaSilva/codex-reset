@@ -31,12 +31,36 @@ final class AppModel: ObservableObject {
     @Published var pausedThreads: [PausedThread] = []
     /// 所有对话（含未暂停），可按项目勾选任意对话参与自动继续
     @Published var allThreads: [PausedThread] = []
-    /// 勾选、需要在恢复后自动继续的对话
-    @Published var selectedThreadIds: Set<String> = [] {
-        didSet {
-            preferences.set(Array(selectedThreadIds).sorted(), forKey: selectionKey)
+    @Published private var selection = ChatSelection()
+    var usageLimitedThreads: [PausedThread] { pausedThreads.filter(\.hasRecoveryMetadata) }
+    var otherPausedThreads: [PausedThread] { pausedThreads.filter { !$0.hasRecoveryMetadata } }
+    var interruptionsCurrent: Bool { selection.current }
+
+    var automaticallySelectLimited: Bool {
+        get { selection.enabled }
+        set {
+            preferences.set(newValue, forKey: "automaticallySelectLimited")
+            selection.enabled = newValue
             client?.revokeQueuedSubmissions()
+            if newValue { refreshPausedThreads() }
         }
+    }
+
+    var selectedThreadIds: Set<String> {
+        get { selection.selected }
+        set {
+            let previous = selection.selected
+            setSelected(previous.subtracting(newValue), false)
+            setSelected(newValue.subtracting(previous), true)
+        }
+    }
+
+    func setSelected(_ ids: Set<String>, _ selected: Bool) {
+        guard !ids.isEmpty else { return }
+        selection.set(ids, selected: selected)
+        preferences.set(selection.dismissed, forKey: selectionKey + ".dismissed")
+        preferences.set(selection.manual.sorted(), forKey: selectionKey)
+        client?.revokeQueuedSubmissions()
     }
     @Published var logLines: [LogEntry] = []
     @Published var autoContinue: Bool {
@@ -124,7 +148,9 @@ final class AppModel: ObservableObject {
         engine.onLog = { [weak self] zh, en in
             Task { @MainActor in self?.appendLog(zh, en) }
         }
-        selectedThreadIds = Set(preferences.stringArray(forKey: selectionKey) ?? preferences.stringArray(forKey: "selectedThreadIds") ?? [])
+        selection.enabled = preferences.object(forKey: "automaticallySelectLimited") as? Bool ?? true
+        selection.dismissed = preferences.dictionary(forKey: selectionKey + ".dismissed") as? [String: String] ?? [:]
+        selection.manual = Set(preferences.stringArray(forKey: selectionKey) ?? preferences.stringArray(forKey: "selectedThreadIds") ?? [])
         loadResetHistory()
     }
 
@@ -430,6 +456,9 @@ final class AppModel: ObservableObject {
                     if !self.automaticRecoveryAllowed { print("Permission review required; no approval was granted. Inspect the original thread.") }
                 }
                 await self.engine.observe(method: method, params: params, client: client)
+                if method == "turn/started" || method == "turn/completed" {
+                    self.refreshPausedThreads()
+                }
                 guard method == "account/updated" || method == "account/rateLimits/updated" else { return }
                 client.revokeQueuedSubmissions()
                 if method == "account/updated" {
@@ -441,6 +470,7 @@ final class AppModel: ObservableObject {
                     self.lastError = nil
                     self.resetTracker.clear()
                 }
+                self.refreshPausedThreads()
                 self.requestRateLimits(from: client)
             }
         }
@@ -553,9 +583,13 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// 刷新暂停对话列表（不自动勾选；勾选完全由用户控制）
+    /// Retain the last display on read failure, but suspend automatic checks.
     func refreshPausedThreads() {
-        if let snapshot = reader.interruptionSnapshot(command: continueCommand) { pausedThreads = snapshot }
+        let snapshot = reader.interruptionSnapshot(command: continueCommand)
+        let previous = selection.turns
+        selection.observe(snapshot)
+        if let snapshot { pausedThreads = snapshot }
+        if snapshot == nil || previous != selection.turns { client?.revokeQueuedSubmissions() }
     }
 
     /// 刷新「全部对话」列表（面板每次打开时调用）
@@ -602,7 +636,9 @@ final class AppModel: ObservableObject {
                 }, selected: { [weak self] in explicitThreadId.map { Set([$0]) } ?? self?.selectedThreadIds ?? [] },
                 command: { [weak self] in self?.continueCommand ?? "" },
                 eligible: { [weak self] candidate in
-                    self?.reader.recoveryCandidate(threadId: candidate.episode.threadId, accountId: accountId, userId: userId, context: context, manual: manual) == candidate
+                    let episode = candidate.episode
+                    guard let self, explicitThreadId != nil || self.selection.permits(episode.threadId, turn: episode.failedTurnId) else { return false }
+                    return self.reader.recoveryCandidate(threadId: episode.threadId, accountId: accountId, userId: userId, context: context, manual: manual) == candidate
                 }, quota: { [weak self] in
                     guard let self, sourceIsCurrent(), self.quotaEpoch == epoch else { return false }
                     do {
