@@ -287,8 +287,9 @@ struct ContentView: View {
             Text(reset)
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
+                .lineLimit(2)
+                .multilineTextAlignment(.trailing)
+                .minimumScaleFactor(0.85)
                 .frame(width: 138, alignment: .trailing)
                 .help(L("重置时间：", "Reset: ") + reset + " · " +
                       L("系统时区：", "System time zone: ") + TimePresentation().timeZoneLabel)

@@ -39,6 +39,25 @@ final class TimePresentationTests: XCTestCase {
         }
     }
 
+    func testResetWeekdayFollowsLocalDateAcrossMidnight() throws {
+        let reset = Int(instant("2026-12-27T00:30:00Z").timeIntervalSince1970)
+        let now = CodexTimestamp.seconds(reset - 60)
+        let brazil = try XCTUnwrap(presentation("America/Sao_Paulo").futureReset(reset, now: now))
+        let utc = try XCTUnwrap(presentation("UTC").futureReset(reset, now: now))
+        XCTAssertTrue(brazil.contains("Sat") && brazil.contains("26 Dec 2026") && brazil.contains("21:30"), brazil)
+        XCTAssertTrue(utc.contains("Sun") && utc.contains("27 Dec 2026") && utc.contains("00:30"), utc)
+    }
+
+    func testResetWeekdayUsesLocaleAndRequiresAFutureReset() throws {
+        let view = presentation("UTC", locale: Locale(identifier: "zh_CN"))
+        let reset = Int(instant("2026-12-26T18:58:00Z").timeIntervalSince1970)
+        let now = CodexTimestamp.seconds(reset - 60)
+        let text = try XCTUnwrap(view.futureReset(reset, now: now))
+        XCTAssertTrue(text.contains("周六") || text.contains("星期六"), text)
+        XCTAssertNil(view.futureReset(nil, now: now))
+        XCTAssertNil(view.futureReset(reset - 61, now: now))
+    }
+
     func testDaylightSavingTransitions() {
         let cases = [
             ("America/New_York", "2026-03-08T06:30:00Z", "2026-03-08T07:30:00Z", "01:30", "03:30"),
