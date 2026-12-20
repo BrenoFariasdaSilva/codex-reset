@@ -19,8 +19,8 @@ struct TimePresentation {
         let formatter = DateFormatter()
         formatter.locale = locale
         formatter.timeZone = timeZone
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .short
+        // E adds the local weekday. The j skeleton respects the preferred hour cycle.
+        formatter.setLocalizedDateFormatFromTemplate("yMMMEdjm")
         return formatter.string(from: date)
     }
 
