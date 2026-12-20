@@ -1,6 +1,6 @@
 # CodexReset
 
-<img width="1280" height="258" alt="image" src="https://github.com/user-attachments/assets/766c58f1-5264-469b-b641-bfe8787caefa" />
+<img width="1280" height="258" alt="CodexReset red reset button logo" src="https://github.com/user-attachments/assets/766c58f1-5264-469b-b641-bfe8787caefa" />
 
 **An app that keeps Codex on the job.**
 
@@ -13,11 +13,25 @@ command to selected chats once usage is available again.
 
 ---
 
+| Overview | Settings |
+| --- | --- |
+| <img src="Resources/Screenshots/command.png" width="380" alt="Overview with a usage-limited chat selected automatically, another paused chat unchecked and Command set to Continue" /> | <img src="Resources/Screenshots/settings.png" width="380" alt="Settings with automatic selection enabled, Dark appearance and English selected" /> |
 
-<img width="2048" height="1218" alt="image" src="https://github.com/user-attachments/assets/c4ddef65-c347-40ff-8487-13db60605e76" />
+The checked chat can resume when quota is available. Turn off
+**Automatically select usage-limited chats** in Settings to choose chats
+yourself, or turn off **Auto-continue after usage resets** in Overview to
+stop automatic sends.
 
+<details>
+<summary>Usage History and Log after a simulated reset</summary>
 
+| Usage History | Log |
+| --- | --- |
+| <img src="Resources/Screenshots/history.png" width="380" alt="Usage History showing four five-hour windows and the next reset" /> | <img src="Resources/Screenshots/log.png" width="380" alt="Log showing a queued recovery, preflight and acceptance of a new turn by a mock server" /> |
 
+</details>
+
+*Screenshots use sample chats and simulated usage. No live messages were sent.*
 
 ## Why
 
