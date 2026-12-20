@@ -40,7 +40,13 @@ struct ContentView: View {
         .padding(14)
         .frame(width: 380, height: 720, alignment: .top)
         .background(PanelStyle.background)
-        .onAppear { model.refreshAllThreads() }
+        .onAppear {
+            model.refreshAccessibility()
+            model.refreshAllThreads()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            model.refreshAccessibility()
+        }
     }
 
     @ViewBuilder
@@ -150,10 +156,12 @@ struct ContentView: View {
                 Label(L("辅助功能已授权", "Accessibility granted"), systemImage: "checkmark.circle.fill")
                     .foregroundStyle(PanelStyle.success)
             } else {
-                Label(L("辅助功能未授权", "Accessibility not granted"),
-                      systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(PanelStyle.highlight)
-                Button(L("授权", "Grant")) {
+                Label(L("此版本未获辅助功能权限", "Accessibility off for this build"),
+                      systemImage: "info.circle")
+                    .foregroundStyle(.secondary)
+                    .help(L("自动继续无需辅助功能。若开关已开启，请移除旧条目并重新添加当前安装的应用。",
+                            "Auto-continue works without Accessibility. If already enabled, remove the old entry and add the installed app again."))
+                Button(L("系统设置…", "Settings…")) {
                     model.openAccessibilitySettings()
                 }
                 .font(.caption)
