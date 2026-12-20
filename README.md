@@ -88,15 +88,16 @@ available quota and eligibility are verified, including on launch.
 
 Automatic recovery requires a selected conversation whose **latest** turn failed with
 `usageLimitExceeded`. Selection and interruption-scoped recovery outcomes survive relaunch.
-Every dispatch rechecks account ownership, local metadata, the current protocol turn,
-all reported quota constraints, and the global switch. A reset timestamp alone never
-permits submission. Startup, wake and reconnect use the same reconciliation path.
+Before each automatic send, CodexReset rechecks account ownership, local metadata,
+the current turn, all reported quota constraints and the auto-continue switch.
+A reset timestamp alone never permits submission.
+Startup, wake and reconnect use the same reconciliation path.
 
 The local app-server is the submission channel. Current CLIs expose an existing desktop
-control socket through `app-server proxy`; a private instance is used when desktop control
-is unavailable. Stored permissions and working directories are not overridden. The Log
+control socket through `app-server proxy`. If desktop control is unavailable,
+CodexReset starts a private instance. Stored permissions and working directories are not overridden. The Log
 reports waiting, preflight, confirmed acceptance, retry, failure and uncertain outcomes.
-Acceptance means a new turn was acknowledged, not that its task completed successfully.
+Acceptance confirms that Codex acknowledged a new turn. The task can still fail.
 
 A request with an unknown outcome is **not automatically retried**, including after a
 restart. Inspect the original conversation before continuing manually in the desktop app.
@@ -114,8 +115,9 @@ Live approval routing back to the desktop has not been verified.
 GUI typing is disabled because the existing coordinate-based fallback cannot verify the
 conversation, active turn or user draft. Accessibility permission alone does not make it safe.
 
-`Continue Now` also checks quota and thread identity, and may explicitly continue other idle
-selected conversations. `--query` never dispatches. `--continue <thread_id>` targets only that
+**Continue Now** works even when automatic sending is off. It checks quota and
+thread identity and can also resume manually selected idle conversations.
+`--query` never dispatches. `--continue <thread_id>` targets only that
 conversation without changing selection. With a private server, it stays running until
 the accepted turn ends so that exiting does not kill the resumed task.
 
