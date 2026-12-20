@@ -1,11 +1,9 @@
 import SwiftUI
 
-/// 强调橙：浅色主题下的主色（按钮/恢复时间高亮），保证白字按钮对比与文字可读
-private let highlightOrange = Color(red: 0.72, green: 0.33, blue: 0.10)
-
-/// 主面板：单屏展示用量、倒计时、暂停对话与操作（浅色轻拟物主题）
+/// 主面板：单屏展示用量、倒计时、暂停对话与操作
 struct ContentView: View {
     @EnvironmentObject var model: AppModel
+    @Environment(\.colorScheme) private var colorScheme
     /// 右上角「设置」回调（由 MenuBarController 注入：打开独立设置窗口）
     private let onOpenSettings: (() -> Void)?
     /// 全部对话模块展开状态（默认收起）
@@ -41,9 +39,7 @@ struct ContentView: View {
         }
         .padding(14)
         .frame(width: 380, height: 720, alignment: .top)
-        // 浅色主题：全不透明浅色背景
-        .background(Color(red: 0.95, green: 0.945, blue: 0.93))
-        .preferredColorScheme(.light)
+        .background(PanelStyle.background)
         .onAppear { model.refreshAllThreads() }
     }
 
@@ -88,7 +84,7 @@ struct ContentView: View {
                 Spacer()
                 Text(L("共 \(model.resetHistory.count) 个窗口", "\(model.resetHistory.count) windows"))
                     .font(.caption2)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
             }
             if model.resetHistory.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
@@ -96,7 +92,7 @@ struct ContentView: View {
                     Text(L("App 启动后每 30 秒采样一次，用量窗口重置时自动记录一个点",
                            "Sampled every 30s after launch; a point is recorded automatically when a usage window resets."))
                         .font(.caption)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -124,7 +120,7 @@ struct ContentView: View {
                                         }) == true {
                                             Text(L("当前", "Now"))
                                                 .font(.caption2)
-                                                .foregroundStyle(.blue)
+                                                .foregroundStyle(.primary)
                                         }
                                     }
                                     Text(L("下次重置：\(timeText(evt.nextResetAt)) · 记录时用量 \(Int(evt.usedPercent))%",
@@ -152,11 +148,11 @@ struct ContentView: View {
         HStack(spacing: 8) {
             if model.accessibilityAuthorized {
                 Label(L("辅助功能已授权", "Accessibility granted"), systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
+                    .foregroundStyle(PanelStyle.success)
             } else {
                 Label(L("辅助功能未授权", "Accessibility not granted"),
                       systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(PanelStyle.highlight)
                 Button(L("授权", "Grant")) {
                     model.openAccessibilitySettings()
                 }
@@ -274,6 +270,8 @@ struct ContentView: View {
                 .frame(width: 80, alignment: .leading)
             ProgressView(value: Double(percent), total: 100)
                 .tint(percent >= 100 ? .red : color)
+                // AppKit resets the indicator tint when its appearance changes.
+                .id(colorScheme)
             Text("\(percent)%")
                 .font(.caption)
                 .monospacedDigit()
@@ -323,7 +321,7 @@ struct ContentView: View {
                     Label(L("用量受限的对话（\(chats.count)）", "Usage-limited chats (\(chats.count))"),
                           systemImage: "pause.circle.fill")
                         .font(.subheadline.bold())
-                        .foregroundStyle(highlightOrange)
+                        .foregroundStyle(PanelStyle.highlight)
                 } else {
                     Text(L("其他暂停的对话（\(chats.count)）", "Other paused chats (\(chats.count))"))
                         .font(.caption.bold())
@@ -413,13 +411,13 @@ struct ContentView: View {
                     if let instant = TimePresentation().absoluteRecoveryHint(hint, failedAt: CodexTimestamp.seconds(paused.failedAt)) {
                         Text(TimePresentation().dateAndTime(instant))
                             .font(.caption)
-                            .foregroundStyle(highlightOrange)
+                            .foregroundStyle(PanelStyle.highlight)
                             .help(L("系统时区：", "System time zone: ") + TimePresentation().timeZoneLabel)
                     } else {
                         Text(cleanHint(hint))
                             .font(.caption)
                             .fontWeight(.semibold)
-                            .foregroundStyle(highlightOrange)
+                            .foregroundStyle(PanelStyle.highlight)
                             .help(L("失败时 Codex 的恢复提示：", "Codex recovery hint at failure: ") + hint)
                     }
                 }
@@ -437,26 +435,20 @@ struct ContentView: View {
         hint.trimmingCharacters(in: CharacterSet(charactersIn: ". "))
     }
 
-    // MARK: - 控制（自动继续模块，轻拟物主卡片：纯白、不使用阴影）
+    // MARK: - 控制（自动继续模块）
 
-    /// 轻拟物卡片：纯白背景 + 细描边（无渐变、无阴影）
+    /// 轻拟物卡片：自适应背景和描边
     private func softCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 10, content: content)
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Color.white)
+                    .fill(Color(nsColor: .controlBackgroundColor))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [Color.white, Color.black.opacity(0.06)],
-                            startPoint: .top, endPoint: .bottom
-                        ),
-                        lineWidth: 1
-                    )
+                    .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1)
             )
     }
 
@@ -480,7 +472,6 @@ struct ContentView: View {
             }
 
             Divider()
-                .overlay(Color.black.opacity(0.05))
 
             // 指令输入（默认收起，点标题展开）
             VStack(alignment: .leading, spacing: 6) {
@@ -499,7 +490,7 @@ struct ContentView: View {
                         if !commandExpanded, !model.continueCommand.isEmpty {
                             Text(model.continueCommand)
                                 .font(.caption2)
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(.secondary)
                                 .lineLimit(1)
                                 .frame(maxWidth: 140, alignment: .trailing)
                         }
@@ -539,7 +530,7 @@ struct ContentView: View {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .fill(
                             LinearGradient(
-                                colors: [Color(red: 0.86, green: 0.45, blue: 0.15), highlightOrange],
+                                colors: PanelStyle.buttonGradient,
                                 startPoint: .top, endPoint: .bottom
                             )
                         )
@@ -547,7 +538,6 @@ struct ContentView: View {
             }
             .buttonStyle(.plain)
             .disabled(model.isWorking)
-            .opacity(model.isWorking ? 0.75 : 1)
         }
     }
 
@@ -562,7 +552,7 @@ struct ContentView: View {
                 Spacer()
                 Text(L("共 \(model.logLines.count) 条", "\(model.logLines.count) entries"))
                     .font(.caption2)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
             }
             if model.logLines.isEmpty {
                 Text(L("暂无日志", "No logs yet"))
@@ -582,7 +572,7 @@ struct ContentView: View {
                 }
                 .frame(maxHeight: 400)
                 .frame(maxWidth: .infinity)
-                .background(Color.black.opacity(0.03))
+                .background(Color(nsColor: .controlBackgroundColor))
                 .cornerRadius(6)
             }
         }
