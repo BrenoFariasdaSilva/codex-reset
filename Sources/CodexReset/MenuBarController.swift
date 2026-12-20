@@ -19,6 +19,11 @@ final class MenuBarController: NSObject {
         setup()
     }
 
+    // Both hosting controllers inherit the app appearance, including live system changes.
+    static func bindAppearance(model: AppModel) -> AnyCancellable {
+        model.$appearance.sink { NSApplication.shared.appearance = $0.override }
+    }
+
     private func setup() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = statusItem.button {
@@ -38,6 +43,8 @@ final class MenuBarController: NSObject {
         popover.contentSize = NSSize(width: 400, height: 760)
         popover.behavior = .transient
         popover.contentViewController = hosting
+
+        Self.bindAppearance(model: model).store(in: &cancellables)
 
         // 数据变化时刷新标题
         model.$rateLimits
@@ -164,8 +171,6 @@ final class MenuBarController: NSObject {
         let hosting = NSHostingController(rootView: SettingsPanelView().environmentObject(model))
         hosting.sizingOptions = [.preferredContentSize]
         let window = NSWindow(contentViewController: hosting)
-        // The popover’s light scheme does not propagate to this separate window.
-        window.appearance = NSAppearance(named: .aqua)
         window.styleMask = [.titled, .closable, .utilityWindow]
         window.isReleasedWhenClosed = false
         window.isMovableByWindowBackground = true

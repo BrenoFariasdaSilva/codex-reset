@@ -23,6 +23,9 @@ struct LogEntry {
 /// 全局应用状态与编排：连接 app-server → 轮询用量 → 定位暂停线程 → 到点自动继续
 @MainActor
 final class AppModel: ObservableObject {
+    @Published var appearance: Appearance {
+        didSet { preferences.set(appearance.rawValue, forKey: "appearance") }
+    }
     @Published var connectionMode: String = "connecting"
     @Published var rateLimits: AccountRateLimits?
     @Published var quotaIsStale = false
@@ -139,6 +142,7 @@ final class AppModel: ObservableObject {
          recoveryJournalURL: URL? = nil, presentationCenter: NotificationCenter = .default) {
         self.recoveryJournalURL = recoveryJournalURL
         self.preferences = preferences
+        self.appearance = Appearance(rawValue: preferences.string(forKey: "appearance") ?? "") ?? .system
         self.presentationCenter = presentationCenter
         let canonicalHome = URL(fileURLWithPath: codexHome, isDirectory: true).standardizedFileURL.resolvingSymlinksInPath().path
         self.codexHome = canonicalHome

@@ -11,7 +11,7 @@ struct SettingsPanelView: View {
             HStack {
                 Image(systemName: "gearshape.fill")
                     .font(.system(size: 15))
-                    .foregroundStyle(Color(red: 0.72, green: 0.33, blue: 0.10))
+                    .foregroundStyle(PanelStyle.highlight)
                 Text(L("设置", "Settings"))
                     .font(.headline)
             }
@@ -19,7 +19,7 @@ struct SettingsPanelView: View {
         }
         .padding(16)
         .frame(width: 380)
-        .background(Color(red: 0.95, green: 0.945, blue: 0.93))
+        .background(PanelStyle.background)
     }
 
     /// 语言选择绑定到 AppModel.language（切换后经 objectWillChange 刷新全界面）
@@ -30,7 +30,7 @@ struct SettingsPanelView: View {
         )
     }
 
-    /// 白色圆角卡片，装设置项
+    /// 圆角卡片，装设置项
     private var settingsCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             // 显示全部对话
@@ -46,7 +46,6 @@ struct SettingsPanelView: View {
                     "Show all chats in Overview so any chat can be selected for auto-continue."))
 
             Divider()
-                .overlay(Color.black.opacity(0.05))
 
             VStack(alignment: .leading, spacing: 4) {
                 Toggle(L("自动选择用量受限的对话", "Automatically select usage-limited chats"),
@@ -58,6 +57,22 @@ struct SettingsPanelView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Divider()
+
+            HStack(spacing: 10) {
+                Text(L("外观", "Appearance"))
+                    .font(.subheadline)
+                Spacer()
+                Picker(L("外观", "Appearance"), selection: $model.appearance) {
+                    Text(L("跟随系统", "System")).tag(Appearance.system)
+                    Text(L("浅色", "Light")).tag(Appearance.light)
+                    Text(L("深色", "Dark")).tag(Appearance.dark)
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .frame(width: 205)
             }
 
             Divider()
@@ -78,7 +93,6 @@ struct SettingsPanelView: View {
             }
 
             Divider()
-                .overlay(Color.black.opacity(0.05))
 
             // remote_control
             VStack(alignment: .leading, spacing: 3) {
@@ -102,11 +116,11 @@ struct SettingsPanelView: View {
         .padding(14)
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(Color.white)
+                .fill(Color(nsColor: .controlBackgroundColor))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Color.black.opacity(0.07), lineWidth: 1)
+                .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1)
         )
     }
 }
