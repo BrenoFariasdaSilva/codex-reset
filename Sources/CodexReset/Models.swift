@@ -50,6 +50,10 @@ struct RateLimitSnapshot: Decodable {
 
 /// account/rateLimits/read 响应
 struct AccountRateLimits: Decodable {
+    /// Optional in older app-server responses. Kept in memory only.
+    let accountId: String?
+    /// Nil means the backend has not confirmed ordinary usage permission.
+    let ordinaryUsageAllowed: Bool?
     let rateLimits: RateLimitSnapshot
     let rateLimitsByLimitId: [String: RateLimitSnapshot]?
 
@@ -59,12 +63,12 @@ struct AccountRateLimits: Decodable {
 
     var availability: Availability {
         let snapshot = rateLimits
-        if snapshot.spendControlReached == true ||
+        if ordinaryUsageAllowed == false || snapshot.spendControlReached == true ||
             (snapshot.rateLimitReachedType != nil && snapshot.rateLimitReachedType != "none") ||
             snapshot.windows.contains(where: { $0.usedPercent == 100 }) {
             return .exhausted
         }
-        return snapshot.windows.isEmpty ? .unknown : .available
+        return ordinaryUsageAllowed == true ? .available : .unknown
     }
 
     var exhaustedWindows: [RateLimitWindow] {
@@ -72,12 +76,14 @@ struct AccountRateLimits: Decodable {
     }
 
     func hasSameCapabilities(as other: AccountRateLimits) -> Bool {
+        accountId == other.accountId &&
         rateLimits.planType == other.rateLimits.planType &&
         rateLimits.limitId == other.rateLimits.limitId &&
         rateLimits.windows.map(\.windowDurationMins) == other.rateLimits.windows.map(\.windowDurationMins)
     }
 
     func confirmsRecovery(after previous: AccountRateLimits) -> Bool {
+        accountId?.isEmpty == false && ordinaryUsageAllowed == true &&
         hasSameCapabilities(as: previous) && previous.availability == .exhausted && availability == .available
     }
 }

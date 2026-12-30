@@ -20,10 +20,18 @@ if [ ! -f "$BIN" ]; then
 fi
 
 # 2. 确定安装目录：优先 /Applications，不可写则回退 ~/Applications
-INSTALL_DIR="${INSTALL_DIR:-/Applications}"
-if [ ! -w "$INSTALL_DIR" ]; then
-    INSTALL_DIR="$HOME/Applications"
-    echo "==> /Applications 不可写，回退安装到 $INSTALL_DIR"
+if [ -n "${INSTALL_DIR:-}" ]; then
+    mkdir -p "$INSTALL_DIR"
+    if [ ! -w "$INSTALL_DIR" ]; then
+        echo "错误：指定的安装目录不可写: $INSTALL_DIR" >&2
+        exit 1
+    fi
+else
+    INSTALL_DIR="/Applications"
+    if [ ! -w "$INSTALL_DIR" ]; then
+        INSTALL_DIR="$HOME/Applications"
+        echo "==> /Applications 不可写，回退安装到 $INSTALL_DIR"
+    fi
 fi
 mkdir -p "$INSTALL_DIR"
 

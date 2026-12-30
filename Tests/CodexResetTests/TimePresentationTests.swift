@@ -131,7 +131,7 @@ final class TimePresentationTests: XCTestCase {
         let model = AppModel(codexHome: home.path, preferences: defaults,
                              recoveryJournalURL: home.appendingPathComponent("journal.json"))
         model.rateLimits = try JSONDecoder().decode(AccountRateLimits.self, from: Data("""
-        {"rateLimits":{"primary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":1797166269}}}
+        {"accountId":"synthetic-account","ordinaryUsageAllowed":true,"rateLimits":{"primary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":1797166269}}}
         """.utf8))
         let now = CodexTimestamp.seconds(1_797_166_269 - 5_400)
         let before = model.countdownText(now: now)

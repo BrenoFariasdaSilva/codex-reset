@@ -81,6 +81,7 @@ final class AutoContinueEngine {
     static func quotaAllowsRecovery(_ snapshot: AccountRateLimits, now: Date = Date()) -> Bool {
         // Use protocol fields directly so recovery does not depend on a particular
         // quota presentation. Any additional reported block conservatively defers.
+        guard snapshot.accountId?.isEmpty == false, snapshot.ordinaryUsageAllowed == true else { return false }
         let buckets = [snapshot.rateLimits] + Array((snapshot.rateLimitsByLimitId ?? [:]).values)
         return buckets.allSatisfy { bucket in
             let windows = [bucket.primary, bucket.secondary].compactMap { $0 }
@@ -134,7 +135,8 @@ final class AutoContinueEngine {
                 return .deferred
             }
             let quota = try await client.call("account/rateLimits/read")
-            guard Self.quotaAllowsRecovery(quota), allowed() else {
+            guard Self.quotaAllowsRecovery(quota),
+                  Self.quotaAccountId(from: quota) == accountId, allowed() else {
                 await release(client, id)
                 return .deferred
             }
@@ -188,6 +190,11 @@ final class AutoContinueEngine {
             log("提交结果未知；请检查原对话，禁止盲目重试", "Submission outcome uncertain; inspect the original chat before any retry")
             return .uncertain
         }
+    }
+
+    static func quotaAccountId(from response: [String: Any]) -> String? {
+        guard let id = response["accountId"] as? String, !id.isEmpty else { return nil }
+        return id
     }
 
     func observe(method: String, params: [String: Any], client: AppServerRPC) async {

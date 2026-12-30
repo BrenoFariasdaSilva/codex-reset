@@ -10,6 +10,8 @@ final class MockRecoveryRPC: AppServerRPC {
 
     var calls: [(String, [String: Any])] = []
     var quotaUsed = 0
+    var quotaPermission: Any = true
+    var quotaAccount: String? = nil
     var quotaReads = 0
     var failure: (String, Error)?
     var runtimeStatus = "idle"
@@ -34,7 +36,8 @@ final class MockRecoveryRPC: AppServerRPC {
         case "account/read": return ["userId": user, "account": ["type": "chatgpt"], "workspaceRouting": ["chatgptAccountId": account]]
         case "account/rateLimits/read":
             quotaReads += 1
-            return ["rateLimits": ["planType": "plus", "secondary": ["usedPercent": quotaUsed, "windowDurationMins": 10080]]]
+            return ["accountId": quotaAccount ?? account, "ordinaryUsageAllowed": quotaPermission,
+                    "rateLimits": ["planType": "plus", "secondary": ["usedPercent": quotaUsed, "windowDurationMins": 10080]]]
         case "thread/read", "thread/resume":
             return ["thread": ["id": wrongThread ? "wrong" : id, "cwd": "/tmp/project-\(id)", "modelProvider": "openai", "status": ["type": runtimeStatus], "canAcceptDirectInput": directInput, "parentThreadId": NSNull(), "attachedToThreadId": NSNull()]]
         case "thread/turns/list":
@@ -230,10 +233,32 @@ final class RecoveryIntegrationTests: XCTestCase {
     }
 
     func testAdditionalQuotaBucketAndUnknownSnapshotBlockRecovery() {
-        XCTAssertFalse(AutoContinueEngine.quotaAllowsRecovery(["rateLimits": [:]]))
-        XCTAssertTrue(AutoContinueEngine.quotaAllowsRecovery(["rateLimits": ["secondary": ["usedPercent": 0, "windowDurationMins": 10080]]]))
-        XCTAssertFalse(AutoContinueEngine.quotaAllowsRecovery(["rateLimits": ["primary": ["usedPercent": 0]], "rateLimitsByLimitId": ["other": ["primary": ["usedPercent": 100]]]]))
-        XCTAssertFalse(AutoContinueEngine.quotaAllowsRecovery(["rateLimits": ["primary": ["usedPercent": 100], "secondary": ["usedPercent": 0]]]))
+        let identity: [String: Any] = ["accountId": "synthetic-account", "ordinaryUsageAllowed": true]
+        func response(_ limits: [String: Any]) -> [String: Any] { identity.merging(limits) { _, new in new } }
+        XCTAssertFalse(AutoContinueEngine.quotaAllowsRecovery(response(["rateLimits": [:]])))
+        XCTAssertTrue(AutoContinueEngine.quotaAllowsRecovery(response(["rateLimits": ["secondary": ["usedPercent": 0, "windowDurationMins": 10080]]])))
+        XCTAssertFalse(AutoContinueEngine.quotaAllowsRecovery(response(["rateLimits": ["primary": ["usedPercent": 0]], "rateLimitsByLimitId": ["other": ["primary": ["usedPercent": 100]]]])))
+        XCTAssertFalse(AutoContinueEngine.quotaAllowsRecovery(response(["rateLimits": ["primary": ["usedPercent": 100], "secondary": ["usedPercent": 0]]])))
+    }
+
+    func testPermissionAndQuotaAccountGateAutomaticRecovery() async {
+        let model = model()
+        model.selectedThreadIds = ["one"]
+        let rpc = MockRecoveryRPC()
+        for permission: Any in [false, NSNull()] {
+            rpc.quotaPermission = permission
+            await model.reconcileRecovery(using: rpc)
+            XCTAssertTrue(rpc.starts.isEmpty)
+        }
+        let available: [String: Any] = ["accountId": "synthetic-account", "rateLimits": ["secondary": ["usedPercent": 0]]]
+        XCTAssertFalse(AutoContinueEngine.quotaAllowsRecovery(available))
+        rpc.quotaPermission = true
+        rpc.quotaAccount = "different-account"
+        await model.reconcileRecovery(using: rpc)
+        XCTAssertTrue(rpc.starts.isEmpty)
+        rpc.quotaAccount = "synthetic-account"
+        await model.reconcileRecovery(using: rpc)
+        XCTAssertEqual(rpc.starts.count, 1)
     }
 
     func testLatestTurnChangesDuringQuotaReadEvenWithStaleSQLite() async {

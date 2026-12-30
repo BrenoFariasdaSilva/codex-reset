@@ -58,7 +58,9 @@ projects hit the same limit, you may have to repeat that step in every project.
   lack details needed for automatic selection. Recovery hints reflect what
   Codex reported at failure and may already be out of date.
 - **Auto-resume** — CodexReset checks quota and eligibility before sending your
-  command. It skips active and completed conversations.
+  command. It skips active and completed conversations. Reported percentages
+  remain visible when backend usage permission is unavailable, but overall
+  availability stays unknown. Confirmed recovery also requires account identity.
 - **All chats** — expand the list to select chats for future interruptions.
   Chats are grouped by project, excluding archived and subagent threads.
 - **Double-click to jump** — opens the conversation in Codex via its deep link.
