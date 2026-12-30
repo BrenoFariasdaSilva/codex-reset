@@ -195,6 +195,8 @@ struct ContentView: View {
     private var statusColor: Color {
         guard !model.quotaIsStale, let rl = model.rateLimits else { return .gray }
         if rl.availability == .exhausted { return .red }
+        if rl.availability == .unknown { return .gray }
+        if rl.availability == .available && rl.rateLimits.windows.isEmpty { return .green }
         guard let highest = rl.rateLimits.windows.map(\.usedPercent).max() else { return .gray }
         return highest >= 80 ? .orange : .green
     }
@@ -203,6 +205,11 @@ struct ContentView: View {
         if model.quotaIsStale { return L("用量数据已过期", "Usage data is stale") }
         guard let rl = model.rateLimits else {
             return model.lastError == nil ? L("连接中…", "Connecting…") : L("用量数据不可用", "Usage data unavailable")
+        }
+        if rl.ordinaryUsageAllowed == false && rl.exhaustedWindows.isEmpty &&
+            (rl.rateLimits.rateLimitReachedType == nil || rl.rateLimits.rateLimitReachedType == "none") &&
+            rl.rateLimits.spendControlReached != true {
+            return L("用量权限不可用", "Usage permission unavailable")
         }
         if rl.availability == .exhausted {
             if let cd = model.countdownText() {

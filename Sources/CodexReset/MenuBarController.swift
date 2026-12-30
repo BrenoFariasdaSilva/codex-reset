@@ -2,6 +2,40 @@ import AppKit
 import SwiftUI
 import Combine
 
+struct StatusItemPresentation {
+    let title: String
+    let ringPercent: Int?
+
+    static func make(mode: String, stale: Bool, hasError: Bool,
+                     limits: AccountRateLimits?, countdown: String?) -> Self {
+        guard mode != "connecting", mode != "none", !stale, let limits else {
+            switch mode {
+            case "none": return Self(title: "Codex ⚠️", ringPercent: nil)
+            case "connecting": return Self(title: "Codex…", ringPercent: nil)
+            default: return Self(title: stale || hasError ? "Codex ⚠️" : "Codex…", ringPercent: nil)
+            }
+        }
+
+        let window = limits.exhaustedWindows.first ?? limits.rateLimits.windows.first
+        if limits.availability == .unknown {
+            return Self(title: "Codex ?", ringPercent: nil)
+        }
+        if limits.ordinaryUsageAllowed == false && limits.exhaustedWindows.isEmpty &&
+            (limits.rateLimits.rateLimitReachedType == nil || limits.rateLimits.rateLimitReachedType == "none") &&
+            limits.rateLimits.spendControlReached != true {
+            return Self(title: "Codex ⚠️", ringPercent: nil)
+        }
+        if limits.availability == .exhausted {
+            let title = countdown.map { "⏳ \($0)" } ?? "⏳ " + L("已到上限", "limit reached")
+            return Self(title: title, ringPercent: limits.exhaustedWindows.first?.usedPercent)
+        }
+        guard let window else { return Self(title: "Codex ✓", ringPercent: nil) }
+        let label = window.windowDurationMins == 300 ? "5h" :
+            (window.windowDurationMins == 10080 ? "1w" : L("用量", "usage"))
+        return Self(title: "\(label) \(window.usedPercent)%", ringPercent: window.usedPercent)
+    }
+}
+
 /// 菜单栏控制器：用量进度环 + 百分比文本 + 弹出面板
 @MainActor
 final class MenuBarController: NSObject {
@@ -56,38 +90,13 @@ final class MenuBarController: NSObject {
 
     private func updateTitle() {
         guard let button = statusItem.button else { return }
-
-        guard model.connectionMode != "connecting",
-              model.connectionMode != "none",
-              !model.quotaIsStale,
-              let rl = model.rateLimits else {
-            button.image = nil
-            switch model.connectionMode {
-            case "none":
-                button.title = "Codex ⚠️"
-            case "connecting":
-                button.title = "Codex…"
-            default:
-                button.title = model.quotaIsStale || model.lastError != nil ? "Codex ⚠️" : "Codex…"
-            }
-            return
-        }
-
-        let window = rl.exhaustedWindows.first ?? rl.rateLimits.windows.first
-        button.image = rl.availability == .exhausted && rl.exhaustedWindows.isEmpty
-            ? nil : window.map { usageRingImage(percent: $0.usedPercent) }
-        if rl.availability == .exhausted {
-            if let countdown = model.countdownText() {
-                button.title = "⏳ \(countdown)"
-            } else {
-                button.title = "⏳ " + L("已到上限", "limit reached")
-            }
-        } else if let window {
-            let label = window.windowDurationMins == 300 ? "5h" : (window.windowDurationMins == 10080 ? "1w" : L("用量", "usage"))
-            button.title = "\(label) \(window.usedPercent)%"
-        } else {
-            button.title = "Codex ?"
-        }
+        let presentation = StatusItemPresentation.make(
+            mode: model.connectionMode, stale: model.quotaIsStale,
+            hasError: model.lastError != nil, limits: model.rateLimits,
+            countdown: model.countdownText()
+        )
+        button.image = presentation.ringPercent.map(usageRingImage(percent:))
+        button.title = presentation.title
     }
 
     /// 绘制用量进度环（深/浅菜单栏均清晰）：灰底环 + 彩色用量弧
