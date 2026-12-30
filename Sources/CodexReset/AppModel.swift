@@ -660,7 +660,9 @@ final class AppModel: ObservableObject {
                         guard AutoContinueEngine.accountId(from: currentIdentity) == accountId,
                               AutoContinueEngine.userId(from: currentIdentity) == userId else { return false }
                         let response = try await client.call("account/rateLimits/read")
-                        return sourceIsCurrent() && self.quotaEpoch == epoch && AutoContinueEngine.quotaAllowsRecovery(response)
+                        return sourceIsCurrent() && self.quotaEpoch == epoch &&
+                            AutoContinueEngine.quotaAccountId(from: response) == accountId &&
+                            AutoContinueEngine.quotaAllowsRecovery(response)
                     } catch { return false }
                 }, submit: { [weak self] candidate, command, allowed in
                     guard let self else { return .deferred }
