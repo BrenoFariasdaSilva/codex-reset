@@ -733,6 +733,7 @@ final class AppModel: ObservableObject {
     func countdownText(now: Date = Date()) -> String? {
         let nowSeconds = now.timeIntervalSince1970
         guard !quotaIsStale, let rl = rateLimits, rl.availability == .exhausted,
+              rl.ordinaryUsageAllowed == true,
               !rl.exhaustedWindows.isEmpty,
               rl.rateLimits.rateLimitReachedType == nil || rl.rateLimits.rateLimitReachedType == "none",
               rl.rateLimits.spendControlReached != true else { return nil }
